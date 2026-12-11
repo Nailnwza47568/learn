@@ -80,6 +80,81 @@ function isOverdue(dueDate) {
   return String(dueDate).slice(0, 10) < todayISO();
 }
 
+/* ------------------------- ไฟล์แนบ / รูปงานที่ส่ง ------------------------- */
+
+const IMAGE_FILE_RE = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i;
+const fileUrlCache = new Map();
+
+function isImageFile(name) {
+  return IMAGE_FILE_RE.test(String(name || ''));
+}
+
+/* รูปแนบแสดงเป็นตัวอย่างในหน้าเว็บ (โหลดผ่าน blob เพราะไฟล์ต้องใช้ token) */
+function attachmentHtml(submission) {
+  if (!submission || !submission.file_name) return '';
+  const name = submission.original_name || 'ไฟล์ที่ส่ง';
+  const url = `/api/files/${submission.id}`;
+  if (!isImageFile(name)) {
+    return `<a class="file-attach" href="${url}" target="_blank" rel="noopener">${icon('file')}<span>${esc(
+      name
+    )}</span>${icon('download')}</a>`;
+  }
+  return `<figure class="file-preview" data-file-preview="${url}">
+      <a class="file-preview-frame" href="${url}" target="_blank" rel="noopener" aria-label="เปิดรูปขนาดเต็ม">
+        <img alt="${esc(name)}" loading="lazy" />
+      </a>
+      <figcaption>${icon('image')}<span>${esc(name)}</span><a href="${url}" target="_blank" rel="noopener">เปิดเต็มจอ</a></figcaption>
+    </figure>`;
+}
+
+async function fileUrlFor(path) {
+  if (fileUrlCache.has(path)) return fileUrlCache.get(path);
+  let blob = null;
+  const bridge = window.__bridge;
+  if (bridge && typeof bridge.fetchFile === 'function' && bridge.base && bridge.base()) {
+    blob = await bridge.fetchFile(path);
+  } else {
+    const response = await fetch(path, { credentials: 'same-origin' });
+    if (!response.ok) throw new Error('โหลดไฟล์ไม่สำเร็จ (' + response.status + ')');
+    blob = await response.blob();
+  }
+  const url = URL.createObjectURL(blob);
+  fileUrlCache.set(path, url);
+  return url;
+}
+
+async function hydrateFilePreviews() {
+  const nodes = document.querySelectorAll('[data-file-preview]:not([data-loaded])');
+  for (const node of nodes) {
+    node.setAttribute('data-loaded', '1');
+    const path = node.getAttribute('data-file-preview');
+    const img = node.querySelector('img');
+    if (!path || !img) continue;
+    try {
+      img.src = await fileUrlFor(path);
+      node.classList.add('ready');
+    } catch (error) {
+      node.classList.add('failed');
+      img.remove();
+      const note = document.createElement('p');
+      note.className = 'file-preview-error';
+      note.textContent = 'แสดงรูปไม่ได้: ' + ((error && error.message) || 'ไม่ทราบสาเหตุ');
+      node.prepend(note);
+    }
+  }
+}
+
+let previewTimer = null;
+function scheduleFilePreviews() {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewTimer = null;
+    hydrateFilePreviews();
+  }, 60);
+}
+
+new MutationObserver(scheduleFilePreviews).observe(document.body, { childList: true, subtree: true });
+
 async function api(path, options = {}) {
   const fetchOptions = {
     method: options.method || 'GET',
@@ -1120,9 +1195,7 @@ async function renderStudentActivity(activityId) {
             : '<p class="muted small" style="margin-top:14px">ครูไม่ได้ระบุความคิดเห็นเพิ่มเติม</p>'
         }
         ${
-          submission.file_name
-            ? `<a class="file-attach" href="/api/files/${submission.id}" target="_blank" rel="noopener">${icon('file')}<span>${esc(submission.original_name || 'ไฟล์ที่ส่ง')}</span></a>`
-            : ''
+          submission.file_name ? attachmentHtml(submission) : ''
         }
       </div>`;
   } else if (submission) {
@@ -1136,9 +1209,7 @@ async function renderStudentActivity(activityId) {
             : '<p class="muted small" style="margin-top:10px">ครูจะแจ้งผลและความคิดเห็นที่นี่</p>'
         }
         ${
-          submission.file_name
-            ? `<a class="file-attach" href="/api/files/${submission.id}" target="_blank" rel="noopener">${icon('file')}<span>${esc(submission.original_name || 'ไฟล์ที่ส่ง')}</span></a>`
-            : ''
+          submission.file_name ? attachmentHtml(submission) : ''
         }
       </div>`;
   } else {
@@ -1159,9 +1230,7 @@ async function renderStudentActivity(activityId) {
             : '<p class="muted small">ไม่ได้พิมพ์คำตอบ</p>'
         }
         ${
-          submission.file_name
-            ? `<a class="file-attach" href="/api/files/${submission.id}" target="_blank" rel="noopener">${icon('file')}<span>${esc(submission.original_name || 'ไฟล์ที่ส่ง')}</span></a>`
-            : ''
+          submission.file_name ? attachmentHtml(submission) : ''
         }
       </div>`
     : `<div class="surface panel">
@@ -1225,17 +1294,30 @@ async function renderStudentActivity(activityId) {
   const fileInput = document.getElementById('answer-file');
   const selectedBox = document.getElementById('selected-file');
   if (fileInput && selectedBox) {
+    let thumbUrl = '';
+    const clearThumb = () => {
+      if (thumbUrl) {
+        URL.revokeObjectURL(thumbUrl);
+        thumbUrl = '';
+      }
+    };
     fileInput.addEventListener('change', () => {
       const file = fileInput.files[0];
+      clearThumb();
       if (!file) {
         selectedBox.style.display = 'none';
         selectedBox.innerHTML = '';
         return;
       }
+      const isImage = /^image\//.test(file.type);
+      if (isImage) thumbUrl = URL.createObjectURL(file);
       selectedBox.style.display = 'flex';
-      selectedBox.innerHTML = `<span>${icon('file')} ${esc(file.name)} · ${(file.size / 1024 / 1024).toFixed(2)} MB</span>
+      selectedBox.innerHTML = `${
+        isImage ? `<img class="selected-thumb" alt="" src="${thumbUrl}" />` : ''
+      }<span>${esc(file.name)} · ${(file.size / 1024 / 1024).toFixed(2)} MB</span>
         <button type="button" aria-label="เอาไฟล์ออก">${icon('x')}</button>`;
       selectedBox.querySelector('button').addEventListener('click', () => {
+        clearThumb();
         fileInput.value = '';
         selectedBox.style.display = 'none';
         selectedBox.innerHTML = '';
@@ -1673,9 +1755,7 @@ function openReviewModal(studentId) {
             : '<p class="muted small">นักเรียนไม่ได้พิมพ์คำตอบ</p>'
         }
         ${
-          submission.original_name
-            ? `<a class="file-attach" href="/api/files/${submission.id}" target="_blank" rel="noopener">${icon('file')}<span>${esc(submission.original_name)}</span>${icon('download')}</a>`
-            : ''
+          submission.original_name ? attachmentHtml(submission) : ''
         }
         <p class="muted small" style="margin-top:9px">ส่งเมื่อ ${fmtDateTime(submission.submitted_at)}</p>
       </div>`

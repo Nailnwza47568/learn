@@ -417,6 +417,12 @@
     return { blob: await response.blob(), name: '' };
   }
 
+  /* โหลดไฟล์แนบมาแสดงในหน้าเว็บ (รูปตัวอย่าง) — ต้องมี token จึงโหลดผ่าน blob */
+  async function fetchFileBlob(path) {
+    const result = isScript() ? await scriptDownload(path) : await serverDownload(path);
+    return result.blob;
+  }
+
   document.addEventListener(
     'click',
     async (event) => {
@@ -516,5 +522,6 @@
     base: readBase,
     mode: () => readMode(),
     setBase: (url) => localStorage.setItem(BASE_KEY, url),
+    fetchFile: fetchFileBlob,
   };
 })();

@@ -1684,6 +1684,89 @@ input[type="date"] {
   white-space: nowrap;
 }
 
+/* ------------------------- ตัวอย่างรูปงานที่ส่ง ------------------------- */
+
+.file-preview {
+  margin: 12px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.file-preview-frame {
+  display: block;
+  background: #f1ece1;
+  text-decoration: none;
+}
+
+.file-preview img {
+  display: block;
+  width: 100%;
+  max-height: 460px;
+  min-height: 140px;
+  object-fit: contain;
+  background: #f1ece1;
+}
+
+.file-preview figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-soft);
+  background: var(--surface);
+}
+
+.file-preview figcaption .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--brand);
+}
+
+.file-preview figcaption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preview figcaption a {
+  margin-left: auto;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--brand);
+}
+
+.file-preview.failed {
+  border-color: #e3b8b8;
+  background: #fdf5f5;
+}
+
+.file-preview-error {
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 12.5px;
+  color: #993131;
+}
+
+.selected-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  object-fit: cover;
+  flex: none;
+}
+
+.selected-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rubric-list {
   display: grid;
   gap: 10px;
