@@ -38,8 +38,7 @@ html = html
   .replace(
     '<script src="/app.js" defer></script>',
     '<script src="demo-api.js?v=' + buildVersion + '" defer></script>\n    <script src="bridge.js?v=' + buildVersion + '" defer></script>\n    <script src="app.js?v=' + buildVersion + '" defer></script>'
-  )
-  .replace('<title>', '<title>สาธิต · ');
+  );
 
 if (html.includes('/styles.css') || html.includes('/app.js')) {
   throw new Error('index.html ยังมี absolute path ที่แปลงไม่ได้');
