@@ -482,6 +482,10 @@
       'background:rgba(255,255,255,.16);border:0;color:inherit;font:inherit;padding:4px 10px;border-radius:999px;cursor:pointer';
     button.addEventListener('click', () => {
       if (base) {
+        const confirmed = window.confirm(
+          'ยกเลิกการเชื่อมต่อกับเซิร์ฟเวอร์?\n\nข้อมูลจริงยังอยู่บน Google Sheets ครบ แต่หน้านี้จะกลับไปใช้ข้อมูลจำลองในเบราว์เซอร์ (จะดูเหมือนข้อมูลว่าง)\n\nถ้าแค่ต้องการออกจากระบบ ให้ใช้ปุ่ม "ออกจากระบบ" แทน'
+        );
+        if (!confirmed) return;
         localStorage.removeItem(BASE_KEY);
         localStorage.removeItem(MODE_KEY);
         clearToken();
