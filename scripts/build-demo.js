@@ -15,6 +15,12 @@ const SRC = path.join(ROOT, 'public');
 const DEMO = path.join(ROOT, 'demo');
 const OUT = path.join(ROOT, 'docs');
 
+/* เก็บ config.json เดิมไว้ — ถ้าไม่ได้ตั้ง API_BASE ห้ามลบการเชื่อมต่อเซิร์ฟเวอร์จริง */
+const previousConfigPath = path.join(OUT, 'config.json');
+const previousConfig = fs.existsSync(previousConfigPath)
+  ? fs.readFileSync(previousConfigPath, 'utf8')
+  : null;
+
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -48,6 +54,10 @@ if (apiBase) {
     path.join(OUT, 'config.json'),
     JSON.stringify({ api: apiBase, mode: apiMode }, null, 2) + '\n'
   );
+} else if (previousConfig) {
+  /* ไม่ได้ตั้ง API_BASE — คงการเชื่อมต่อเซิร์ฟเวอร์เดิมไว้ ไม่ให้กลับไปโหมดสาธิตโดยไม่ตั้งใจ */
+  fs.writeFileSync(path.join(OUT, 'config.json'), previousConfig);
+  console.log('คง config.json เดิมไว้ (เชื่อมเซิร์ฟเวอร์จริงต่อ)');
 }
 
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');

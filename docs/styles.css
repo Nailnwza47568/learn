@@ -166,6 +166,11 @@ button {
   gap: 48px;
 }
 
+.auth-hero--solo {
+  justify-content: flex-start;
+  gap: 40px;
+}
+
 .auth-hero::before {
   content: "";
   position: absolute;

@@ -100,27 +100,36 @@
   async function checkStoredBase() {
     try {
       if (isScript()) {
-        const response = await nativeFetch(
+        const json = await requestJson(
           base + '?path=' + encodeURIComponent('/api/health'),
-          { cache: 'no-store', redirect: 'follow' }
+          { cache: 'no-store', redirect: 'follow' },
+          10000
         );
-        if (!response.ok) throw new Error('bad status');
-        const json = await response.json();
         if (json && json.status === 200) return;
         throw new Error('bad payload');
       }
       const response = await nativeFetch(base + '/api/health', {
         cache: 'no-store',
         mode: 'cors',
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
       });
       if (response.ok) return;
       throw new Error('bad status');
     } catch (error) {
+      /* อย่าลบที่อยู่ที่จำไว้ทันที — เน็ตอาจสะดุดชั่วคราว
+         ลองใช้ค่าจาก config.json ก่อน ถ้าไม่มีจึงค่อยคงค่าเดิมไว้ */
+      const previous = base;
+      const previousMode = mode;
       base = '';
       localStorage.removeItem(BASE_KEY);
       localStorage.removeItem(MODE_KEY);
       await loadFromConfig();
+      if (!base) {
+        base = previous;
+        mode = previousMode;
+        localStorage.setItem(BASE_KEY, base);
+        localStorage.setItem(MODE_KEY, mode);
+      }
     }
   }
 
@@ -195,13 +204,62 @@
   }
 
   function parseJsonResponse(text) {
+    const raw = String(text || '').trim();
+    if (/^</.test(raw)) {
+      throw new Error(
+        'Apps Script ตอบกลับเป็นหน้า HTML ไม่ใช่ข้อมูล — สาเหตุที่พบบ่อย: ยังไม่ได้ Deploy เป็น Web app, ตั้ง Who has access ไม่ใช่ Anyone หรือโควตารายวันเต็ม'
+      );
+    }
     try {
-      return JSON.parse(text);
+      return JSON.parse(raw);
     } catch (error) {
       throw new Error(
         'Apps Script ตอบกลับไม่ใช่ JSON — ตรวจสอบว่า Deploy เป็น Web app และตั้ง Who has access = Anyone'
       );
     }
+  }
+
+  /* ------------------------ request with timeout ---------------------- */
+
+  const REQUEST_TIMEOUT = 25000;
+  const RETRY_DELAY = 800;
+
+  async function requestJson(url, init, timeoutMs) {
+    const limit = timeoutMs || REQUEST_TIMEOUT;
+    const method = String((init && init.method) || 'GET').toUpperCase();
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), limit);
+      try {
+        const response = await nativeFetch(
+          url,
+          Object.assign({}, init, { signal: controller.signal })
+        );
+        const text = await response.text();
+        if (!response.ok) {
+          if (/^</.test(String(text).trim())) {
+            throw new Error('เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ' + response.status + ') — ลองใหม่อีกครั้ง');
+          }
+        }
+        return parseJsonResponse(text);
+      } catch (error) {
+        if (error && error.name === 'AbortError') {
+          lastError = new Error('เซิร์ฟเวอร์ตอบช้าเกิน ' + Math.round(limit / 1000) + ' วินาที');
+        } else if (error instanceof TypeError) {
+          lastError = new Error('เชื่อมต่ออินเทอร์เน็ตไม่ได้ หรือเซิร์ฟเวอร์ไม่ตอบสนอง');
+        } else {
+          lastError = error;
+        }
+        /* คำขอที่เขียนข้อมูล (POST) อาจถูกบันทึกไปแล้วแม้ฝั่งเราไม่ได้รับคำตอบ
+           จึงลองซ้ำเฉพาะ GET หรือกรณีที่เชื่อมต่อไม่สำเร็จตั้งแต่แรกเท่านั้น */
+        if (method !== 'GET' && !(error instanceof TypeError)) throw lastError;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
+    }
+    throw lastError || new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
   }
 
   /* ------------------------ Apps Script protocol --------------------- */
@@ -215,11 +273,7 @@
         '?path=' +
         encodeURIComponent(path) +
         (token ? '&token=' + encodeURIComponent(token) : '');
-      const response = await nativeFetch(url, {
-        cache: 'no-store',
-        redirect: 'follow',
-      });
-      return parseJsonResponse(await response.text());
+      return requestJson(url, { cache: 'no-store', redirect: 'follow' });
     }
 
     const payload = {
@@ -230,13 +284,17 @@
     };
     if (file) payload.file = file;
 
-    const response = await nativeFetch(base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      redirect: 'follow',
-    });
-    return parseJsonResponse(await response.text());
+    /* ไฟล์แนบใหญ่ใช้เวลานานกว่า — ให้เวลามากขึ้นเป็น 60 วินาที */
+    return requestJson(
+      base,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow',
+      },
+      file ? 60000 : REQUEST_TIMEOUT
+    );
   }
 
   function scriptResponse(json) {

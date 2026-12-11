@@ -30,7 +30,8 @@ app.disable('x-powered-by');
 
 /* ----------------------------- CORS (Pages) ----------------------------- */
 
-const DEFAULT_PAGES_ORIGIN = 'https://rachatasawasdikit-collab.github.io';
+const DEFAULT_PAGES_ORIGIN =
+  'https://nailnwza47568.github.io,https://rachatasawasdikit-collab.github.io';
 const CORS_ORIGINS = String(process.env.CORS_ORIGINS || DEFAULT_PAGES_ORIGIN)
   .split(',')
   .map((item) => item.trim())

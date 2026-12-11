@@ -1867,12 +1867,63 @@ document.addEventListener('click', async (event) => {
 
 window.addEventListener('hashchange', renderRoute);
 
-(async function boot() {
+/* หน้าแจ้งเมื่อติดต่อเซิร์ฟเวอร์ไม่ได้ — ข้อมูลยังอยู่ ไม่ได้หายไป */
+function renderUnavailable(error) {
+  appEl.innerHTML = `
+    <div class="auth">
+      <section class="auth-hero auth-hero--solo">
+        <div class="auth-brand">
+          <span class="brand-mark">${icon('book', 'icon-lg')}</span>
+          <div class="brand-name">ตรวจใบกิจกรรม<small>Activity Check</small></div>
+        </div>
+        <div class="auth-hero-body">
+          <span class="auth-kicker">${icon('spark')} กำลังเชื่อมต่อใหม่</span>
+          <h1>ยังติดต่อ<br /><em>เซิร์ฟเวอร์ไม่ได้</em></h1>
+          <p class="auth-hero-lead">
+            ข้อมูลทั้งหมดยังอยู่บน Google Sheets — ไม่ได้หายไป
+            กดลองอีกครั้งเพื่อเชื่อมต่อใหม่
+          </p>
+        </div>
+      </section>
+      <section class="auth-panel">
+        <div class="auth-box">
+          <h2>เชื่อมต่อไม่สำเร็จ</h2>
+          <p class="auth-note">${esc((error && error.message) || 'เครือข่ายขัดข้องชั่วคราว')}</p>
+          <button class="btn btn-primary btn-lg btn-block" type="button" data-retry-connection>
+            ลองอีกครั้ง
+          </button>
+          <p class="auth-note">
+            ถ้ายังไม่หาย ให้ตรวจสอบอินเทอร์เน็ตของเครื่องนี้ แล้วรอสักครู่ค่อยลองใหม่
+          </p>
+        </div>
+      </section>
+    </div>
+  `;
+  const retry = appEl.querySelector('[data-retry-connection]');
+  const badgeLabel = document.querySelector('[data-demo-badge] span');
+  if (badgeLabel) badgeLabel.textContent = 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ · รอลองใหม่';
+  if (retry) {
+    retry.addEventListener('click', () => {
+      retry.disabled = true;
+      retry.textContent = 'กำลังเชื่อมต่อ...';
+      boot();
+    });
+  }
+}
+
+async function boot() {
+  let networkError = null;
   try {
     const data = await api('/api/me');
     state.user = data.user;
-  } catch {
+  } catch (error) {
     state.user = null;
+    /* error.status มีค่า = เซิร์ฟเวอร์ตอบแล้ว (เช่น 401) ไม่ใช่เน็ตหลุด */
+    if (!error.status) networkError = error;
+  }
+  if (networkError) {
+    renderUnavailable(networkError);
+    return;
   }
   if (state.user) {
     const roleHome = state.user.role === 'teacher' ? '/teacher' : '/student';
@@ -1881,7 +1932,9 @@ window.addEventListener('hashchange', renderRoute);
     }
   }
   renderRoute();
-})();
+}
+
+boot();
 
 /* ------------------------- Google Sheets export ------------------------- */
 /* data-export-sheet-handler */

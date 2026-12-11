@@ -1,7 +1,7 @@
 # ตรวจใบกิจกรรม (Activity Check)
 
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/rachatasawasdikit-collab/activity-sheet-checker)
-[![Live demo](https://img.shields.io/badge/ลองใช้-สาธิต-0e6b5b)](https://rachatasawasdikit-collab.github.io/-/)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nailnwza47568/learn)
+[![Live demo](https://img.shields.io/badge/ลองใช้-ออนไลน์-0e6b5b)](https://nailnwza47568.github.io/learn/)
 
 ระบบตรวจใบกิจกรรมออนไลน์สำหรับครูและนักเรียน ใช้งานบนเบราว์เซอร์ ทำงานเป็นเซิร์ฟเวอร์เดียวกับฐานข้อมูล SQLite จึงใช้ได้หลายเครื่องในเครือข่ายเดียวกัน
 
@@ -9,10 +9,14 @@
 
 | แบบ | ลิงก์ | หมายเหตุ |
 | --- | --- | --- |
-| **สาธิต** (ไม่ต้องติดตั้ง) | <https://rachatasawasdikit-collab.github.io/-/> | รันบน GitHub Pages ด้วย backend จำลอง (demo/demo-api.js) ข้อมูลเก็บใน localStorage ของแต่ละคน ไม่แชร์กัน ใช้บัญชีตัวอย่างด้านล่างได้เลย |
-| **ตัวจริง** (Node + SQLite) | ปุ่ม *Open in GitHub Codespaces* ด้านบน | เปิด Codespace แล้วเซิร์ฟเวอร์สตาร์ทเองที่พอร์ต 3000 (public) — ใช้ข้อมูลจริงใน data/ ของ Codespace |
+| **ใช้งานจริง 24 ชม.** (แนะนำ) | <https://nailnwza47568.github.io/learn/> | GitHub Pages + backend บน Google Apps Script ข้อมูลเก็บใน Google Sheets ของเจ้าของระบบ ครูและนักเรียนคนละเครื่องเห็นข้อมูลชุดเดียวกัน ไม่ต้องเปิดคอมทิ้งไว้ |
+| **ตัวจริงแบบรันเอง** (Node + SQLite) | ปุ่ม *Open in GitHub Codespaces* ด้านบน | เปิด Codespace แล้วเซิร์ฟเวอร์สตาร์ทเองที่พอร์ต 3000 (public) — ใช้ข้อมูลจริงใน data/ ของ Codespace |
+
+> หน้าเว็บที่ deploy อยู่มาจากโฟลเดอร์ `docs/` (Settings → Pages → Source: `main` / `/docs`)
+> ถ้าเผลอเปลี่ยน source เป็น `/(root)` เว็บจะกลายเป็นหน้า README แทนตัวระบบ
 
 โหมดสาธิตสร้างใหม่ได้ด้วย `npm run build:demo` (คัดลอก `public/` → `docs/` แล้วแทรก `demo-api.js` + `bridge.js`)
+ถ้าไม่ได้ตั้ง `API_BASE` สคริปต์จะคง `docs/config.json` เดิมไว้ ไม่ตัดการเชื่อมต่อเซิร์ฟเวอร์จริง
 
 ## ใช้งานออนไลน์ถาวรด้วย Google Apps Script
 
@@ -32,12 +36,21 @@
 
 1. เปิดเซิร์ฟเวอร์ให้เข้าถึงจากอินเทอร์เน็ตได้ เช่น `cloudflared tunnel --url http://localhost:3000`
 2. สตาร์ทเซิร์ฟเวอร์โดยอนุญาต origin ของ Pages:
-   `CORS_ORIGINS=https://rachatasawasdikit-collab.github.io npm start`
+   `CORS_ORIGINS=https://nailnwza47568.github.io npm start`
 3. เปิดหน้า Pages แล้วกด **เชื่อมเซิร์ฟเวอร์** มุมล่างซ้าย ใส่ URL ของเซิร์ฟเวอร์
    หรือเปิด `<pages-url>?api=https://xxxx.trycloudflare.com`
 
 เมื่อเชื่อมแล้วหน้า Pages จะเลิกใช้ข้อมูลจำลอง แล้วเรียก API จริงด้วย Bearer token
 (ไม่ใช้ cookie เพราะเบราว์เซอร์บล็อก third-party cookie ข้ามโดเมน) — ครูและนักเรียนคนละเครื่องจึงเห็นข้อมูลชุดเดียวกัน
+
+### ถ้าเว็บใช้งานไม่ได้ ตรวจตามนี้
+
+| อาการ | สาเหตุที่พบบ่อย | วิธีแก้ |
+| --- | --- | --- |
+| เปิด `/learn/` แล้วเห็นหน้า README แทนตัวระบบ | Pages ตั้ง source เป็น `/(root)` และ Jekyll เอา README มาทำหน้าแรก | Settings → Pages → Source = `main` / `/docs` |
+| ขึ้นหน้า “เชื่อมต่อเซิร์ฟเวอร์ไม่ได้” | เน็ตหลุด หรือ Apps Script ตอบช้า/โควตารายวันเต็ม | กด **ลองอีกครั้ง**; ถ้ายังไม่ได้ เปิด Apps Script → Deploy → Manage deployments ดูว่า deployment ยังอยู่ และ Who has access = Anyone |
+| ล็อกอินแล้วข้อมูลหาย/ว่างเปล่า | เผลอกด **ยกเลิกการเชื่อมต่อ** แล้วระบบกลับไปโหมดสาธิต (localStorage) | กด **เชื่อมเซิร์ฟเวอร์** ใส่ URL `/exec` เดิม ข้อมูลยังอยู่ครบ |
+| แก้ `Code.gs` แล้วพฤติกรรมไม่เปลี่ยน | ยัง deploy เวอร์ชันเก่า | Deploy → Manage deployments → Edit → New version |
 
 ## ฟีเจอร์
 
@@ -134,7 +147,7 @@ npm run seed     # สร้างข้อมูลตัวอย่างใ�
 | — | หรือเก็บไว้ใน `data/sheet-webhook.json` = `{ "url": "...", "secret": "..." }` (ไม่ต้องตั้ง env) |
 | `GOOGLE_SHARE_WITH` | อีเมลที่จะแชร์ชีตที่สร้างใหม่ให้ (สิทธิ์แก้ไข) |
 
-| `CORS_ORIGINS` | `https://rachatasawasdikit-collab.github.io` | รายการ origin ที่อนุญาตให้เว็บภายนอกเรียก API คั่นด้วยจุลภาค เช่น `https://rachatasawasdikit-collab.github.io` |
+| `CORS_ORIGINS` | `https://nailnwza47568.github.io` | รายการ origin ที่อนุญาตให้เว็บภายนอกเรียก API คั่นด้วยจุลภาค เช่น `https://nailnwza47568.github.io` |
 
 ตัวอย่าง: `PORT=8080 npm start`
 
