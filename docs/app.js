@@ -178,7 +178,10 @@ async function api(path, options = {}) {
     fetchOptions.body = JSON.stringify(options.body);
   }
   const response = await fetch(path, fetchOptions);
-  if (response.status === 204) return null;
+  if (response.status === 204) {
+    if (/\/api\/auth\/logout$/.test(path)) saveCachedUser(null);
+    return null;
+  }
   let data = null;
   try {
     data = await response.json();
@@ -186,12 +189,15 @@ async function api(path, options = {}) {
     /* non-JSON response */
   }
   if (!response.ok) {
+    /* เซสชันหมดอายุ/ถูกยกเลิก — ล้างโปรไฟล์ที่จำไว้ ไม่ให้ค้างหน้าเดิม */
+    if (response.status === 401) saveCachedUser(null);
     const error = new Error(
       friendlyApiError((data && data.error) || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
     );
     error.status = response.status;
     throw error;
   }
+  if (data && data.user) saveCachedUser(data.user);
   return data;
 }
 
@@ -1951,6 +1957,7 @@ document.addEventListener('click', async (event) => {
       /* ignore */
     }
     state.user = null;
+    saveCachedUser(null);
     state.authMode = 'login';
     toast('ออกจากระบบแล้ว');
     renderAuth();
@@ -2003,11 +2010,55 @@ function renderUnavailable(error) {
   }
 }
 
+/* จำผู้ใช้ล่าสุดไว้ เพื่อวาดหน้าแรกได้ทันทีโดยไม่ต้องรอเซิร์ฟเวอร์ */
+function readCachedUser() {
+  try {
+    const raw = localStorage.getItem('activity-user');
+    const user = raw ? JSON.parse(raw) : null;
+    return user && user.role ? user : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function saveCachedUser(user) {
+  try {
+    if (user && user.role) localStorage.setItem('activity-user', JSON.stringify(user));
+    else localStorage.removeItem('activity-user');
+  } catch (error) {
+    /* ignore */
+  }
+}
+
+function hasStoredToken() {
+  return !!(window.__bridge && typeof window.__bridge.hasToken === 'function' && window.__bridge.hasToken());
+}
+
 async function boot() {
+  /* 1) มีผู้ใช้ที่จำไว้ → วาดหน้าให้เห็นทันที แล้วค่อยตรวจสิทธิ์เบื้องหลัง */
+  const cached = readCachedUser();
+  if (cached && hasStoredToken()) {
+    state.user = cached;
+    const roleHome = cached.role === 'teacher' ? '/teacher' : '/student';
+    if (!location.hash) history.replaceState(null, '', `#${roleHome}`);
+    renderRoute();
+    refreshSession();
+    return;
+  }
+
+  /* 2) ยังไม่เคยล็อกอิน (ไม่มี token) → ไม่ต้องถามเซิร์ฟเวอร์ แสดงหน้าเข้าสู่ระบบเลย */
+  if (!hasStoredToken()) {
+    state.user = null;
+    renderRoute();
+    return;
+  }
+
+  /* 3) มี token แต่ไม่มีโปรไฟล์ที่จำไว้ → ต้องถามก่อน */
   let networkError = null;
   try {
     const data = await api('/api/me');
     state.user = data.user;
+    saveCachedUser(data.user);
   } catch (error) {
     state.user = null;
     /* error.status มีค่า = เซิร์ฟเวอร์ตอบแล้ว (เช่น 401) ไม่ใช่เน็ตหลุด */
@@ -2024,6 +2075,23 @@ async function boot() {
     }
   }
   renderRoute();
+}
+
+/* ตรวจ session เบื้องหลัง — ถ้าหมดอายุให้กลับไปหน้าเข้าสู่ระบบ */
+async function refreshSession() {
+  try {
+    const data = await api('/api/me');
+    if (!data || !data.user) {
+      saveCachedUser(null);
+      state.user = null;
+      renderAuth();
+      return;
+    }
+    state.user = data.user;
+    saveCachedUser(data.user);
+  } catch (error) {
+    /* เน็ตสะดุด — ใช้ข้อมูลที่แคชไว้ต่อไปก่อน */
+  }
 }
 
 boot();

@@ -107,12 +107,21 @@
   async function checkStoredBase() {
     try {
       if (isScript()) {
+        /* เคยตรวจว่าที่อยู่นี้ใช้ได้ภายใน 15 นาที — ข้าม health check เพื่อให้หน้าเว็บเปิดเร็ว */
+        const checkedAt = Number(localStorage.getItem('activity-api-checked-at') || 0);
+        const checkedBase = localStorage.getItem('activity-api-checked-base') || '';
+        if (checkedBase === base && Date.now() - checkedAt < 15 * 60 * 1000) return;
+
         const json = await requestJson(
           base + '?path=' + encodeURIComponent('/api/health'),
           { cache: 'no-store', redirect: 'follow' },
           10000
         );
-        if (json && json.status === 200) return;
+        if (json && json.status === 200) {
+          localStorage.setItem('activity-api-checked-at', String(Date.now()));
+          localStorage.setItem('activity-api-checked-base', base);
+          return;
+        }
         throw new Error('bad payload');
       }
       const response = await nativeFetch(base + '/api/health', {
@@ -362,6 +371,29 @@
 
   /* --------------------------- fetch wrapper ------------------------- */
 
+  /* แคชคำตอบ GET ระยะสั้น (30 วิ) — เปิดหน้าเดิมซ้ำ/ย้อนกลับจะเร็วขึ้นมาก
+     ล้างทั้งแคชทุกครั้งที่มีการเขียนข้อมูล (POST/DELETE) เพื่อไม่ให้เห็นข้อมูลเก่า */
+  const RESPONSE_TTL = 30000;
+  const responseCache = new Map();
+
+  function cacheGet(path) {
+    const entry = responseCache.get(path);
+    if (!entry) return null;
+    if (Date.now() - entry.at > RESPONSE_TTL) {
+      responseCache.delete(path);
+      return null;
+    }
+    return entry.json;
+  }
+
+  function cacheSet(path, json) {
+    responseCache.set(path, { json: json, at: Date.now() });
+  }
+
+  function cacheClear() {
+    responseCache.clear();
+  }
+
   window.fetch = async function (input, init) {
     await ready();
     const path = pathOf(input);
@@ -387,7 +419,19 @@
         }
       }
 
+      if (method === 'GET') {
+        const cached = cacheGet(path);
+        if (cached) {
+          const hit = scriptResponse(cached);
+          captureToken(path, hit);
+          return hit;
+        }
+      }
+
       const json = await scriptRequest(path, method, fields, file);
+      if (method === 'GET') cacheSet(path, json);
+      else cacheClear();
+
       const response = scriptResponse(json);
       captureToken(path, response);
       return response;
@@ -534,5 +578,6 @@
     mode: () => readMode(),
     setBase: (url) => localStorage.setItem(BASE_KEY, url),
     fetchFile: fetchFileBlob,
+    hasToken: () => !!readToken(),
   };
 })();
