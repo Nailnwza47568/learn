@@ -51,6 +51,7 @@
 | ขึ้นหน้า “เชื่อมต่อเซิร์ฟเวอร์ไม่ได้” | เน็ตหลุด หรือ Apps Script ตอบช้า/โควตารายวันเต็ม | กด **ลองอีกครั้ง**; ถ้ายังไม่ได้ เปิด Apps Script → Deploy → Manage deployments ดูว่า deployment ยังอยู่ และ Who has access = Anyone |
 | ล็อกอินแล้วข้อมูลหาย/ว่างเปล่า | เผลอกด **ยกเลิกการเชื่อมต่อ** แล้วระบบกลับไปโหมดสาธิต (localStorage) | กด **เชื่อมเซิร์ฟเวอร์** ใส่ URL `/exec` เดิม ข้อมูลยังอยู่ครบ |
 | แก้ `Code.gs` แล้วพฤติกรรมไม่เปลี่ยน | ยัง deploy เวอร์ชันเก่า | Deploy → Manage deployments → Edit → New version |
+| ส่งงาน/เปิดรูปแล้วขึ้น `DriveApp.getFoldersByName` ไม่ได้รับอนุญาต | สคริปต์ยังไม่ได้กด Allow สิทธิ์ Google Drive | เปิด Apps Script → Run ฟังก์ชัน `authorizeDrive` → Allow → Deploy เป็น New version ([รายละเอียด](apps-script/README.md#ถ้าเจอ-error-เรื่องสิทธิ์-google-drive)) |
 
 ## ฟีเจอร์
 

@@ -54,6 +54,27 @@
 ถ้าลบสเปรดชีตทิ้ง ให้ลบ property `SPREADSHEET_ID` ใน Project Settings → Script properties
 แล้วรัน `setup()` ใหม่
 
+## ถ้าเจอ error เรื่องสิทธิ์ Google Drive
+
+อาการ: กดส่งงานที่มีไฟล์แนบ แล้วขึ้นข้อความประมาณ
+
+> คุณไม่ได้รับอนุญาตให้เรียกใช้ DriveApp.getFoldersByName สิทธิ์ที่จำเป็นคือ
+> https://www.googleapis.com/auth/drive …
+
+สาเหตุ: สคริปต์ได้รับสิทธิ์ครั้งแรกตอนสร้างสเปรดชีต (เฉพาะ Google Sheets)
+แต่ส่วนเก็บไฟล์แนบต้องใช้ **Google Drive** ซึ่งยังไม่ได้กด Allow
+
+วิธีแก้ (ทำครั้งเดียว):
+
+1. เปิดโปรเจกต์ Apps Script → เลือกฟังก์ชัน **`authorizeDrive`** → กด **Run**
+2. **Review permissions** → เลือกบัญชี Google → *Advanced* → *Go to … (unsafe)* → **Allow**
+   (ในหน้า consent ต้องเห็นสิทธิ์เกี่ยวกับ Google Drive)
+3. **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy**
+4. กลับไปกดส่งงานอีกครั้ง
+
+ถ้ายังไม่ได้ ให้ตรวจว่า `appsscript.json` มีบรรทัดนี้ใน `oauthScopes`
+และ deployment ตั้ง **Execute as: Me (you)** / **Who has access: Anyone**
+
 ## ข้อควรรู้
 
 - **CORS:** Apps Script ไม่รองรับ preflight จึงต้องใช้ simple request (`GET` หรือ `POST` แบบ `text/plain`)

@@ -138,7 +138,7 @@ async function hydrateFilePreviews() {
       img.remove();
       const note = document.createElement('p');
       note.className = 'file-preview-error';
-      note.textContent = 'แสดงรูปไม่ได้: ' + ((error && error.message) || 'ไม่ทราบสาเหตุ');
+      note.textContent = 'แสดงรูปไม่ได้: ' + friendlyApiError((error && error.message) || '');
       node.prepend(note);
     }
   }
@@ -154,6 +154,16 @@ function scheduleFilePreviews() {
 }
 
 new MutationObserver(scheduleFilePreviews).observe(document.body, { childList: true, subtree: true });
+
+/* แปลงข้อความ error จาก backend ให้เป็นภาษาที่บอกวิธีแก้ */
+function friendlyApiError(message) {
+  const text = String(message || '').trim();
+  if (!text) return 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+  if (/DriveApp|auth\/drive|drive\.readonly/i.test(text)) {
+    return 'สคริปต์ยังไม่ได้ให้สิทธิ์ Google Drive — เปิด Apps Script แล้ว Run ฟังก์ชัน authorizeDrive (กด Allow) แล้ว Deploy เป็น New version ครั้งเดียว';
+  }
+  return text;
+}
 
 async function api(path, options = {}) {
   const fetchOptions = {
@@ -176,7 +186,9 @@ async function api(path, options = {}) {
     /* non-JSON response */
   }
   if (!response.ok) {
-    const error = new Error((data && data.error) || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    const error = new Error(
+      friendlyApiError((data && data.error) || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
+    );
     error.status = response.status;
     throw error;
   }

@@ -84,6 +84,19 @@ function setup() {
 }
 
 /**
+ * รันครั้งเดียวใน editor เพื่อ "ให้สิทธิ์ Google Drive" กับสคริปต์
+ * ใช้เมื่อเจอ error: คุณไม่ได้รับอนุญาตให้เรียกใช้ DriveApp.getFoldersByName
+ */
+function authorizeDrive() {
+  var ss = ensureSpreadsheet_();
+  var folder = filesFolder_();
+  var message =
+    'ให้สิทธิ์เรียบร้อย · ฐานข้อมูล: ' + ss.getName() + ' · โฟลเดอร์ไฟล์แนบ: ' + folder.getName();
+  Logger.log(message);
+  return message;
+}
+
+/**
  * ล้างข้อมูลทั้งหมดในสเปรดชีต (ยังเก็บไฟล์แนบเดิมไว้ใน Drive)
  */
 function clearAllData() {
@@ -194,6 +207,18 @@ function str_(value, max) {
 function num_(value, fallback) {
   var number = Number(value);
   return isFinite(number) ? number : fallback;
+}
+
+/* แปลง error ของ DriveApp ให้เป็นข้อความที่บอกวิธีแก้ได้จริง */
+function drivePermissionHint_(error) {
+  var text = String((error && error.message) || error || '');
+  if (/DriveApp|auth\/drive|drive\.readonly|ไม่ได้รับอนุญาต|permission/i.test(text)) {
+    return (
+      'สคริปต์ยังไม่ได้ให้สิทธิ์ Google Drive — เปิด Apps Script แล้ว Run ฟังก์ชัน authorizeDrive ' +
+      'หนึ่งครั้ง (กด Allow) จากนั้น Deploy → Manage deployments → Edit → New version'
+    );
+  }
+  return 'ใช้ Google Drive ไม่ได้: ' + text;
 }
 
 function publicUser_(user) {
@@ -675,19 +700,23 @@ function classPendingCount_(classId) {
 /* ------------------------------ files ---------------------------------- */
 
 function filesFolder_() {
-  var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('FILES_FOLDER_ID');
-  if (id) {
-    try {
-      return DriveApp.getFolderById(id);
-    } catch (error) {
-      /* folder ถูกลบ — สร้างใหม่ */
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var id = props.getProperty('FILES_FOLDER_ID');
+    if (id) {
+      try {
+        return DriveApp.getFolderById(id);
+      } catch (error) {
+        /* folder ถูกลบ — สร้างใหม่ */
+      }
     }
+    var iterator = DriveApp.getFoldersByName(FILES_FOLDER_NAME);
+    var folder = iterator.hasNext() ? iterator.next() : DriveApp.createFolder(FILES_FOLDER_NAME);
+    props.setProperty('FILES_FOLDER_ID', folder.getId());
+    return folder;
+  } catch (error) {
+    fail_(500, drivePermissionHint_(error));
   }
-  var iterator = DriveApp.getFoldersByName(FILES_FOLDER_NAME);
-  var folder = iterator.hasNext() ? iterator.next() : DriveApp.createFolder(FILES_FOLDER_NAME);
-  props.setProperty('FILES_FOLDER_ID', folder.getId());
-  return folder;
 }
 
 function saveUploadedFile_(file) {
@@ -712,7 +741,12 @@ function saveUploadedFile_(file) {
   if (bytes.length > MAX_FILE_BYTES) fail_(400, 'ไฟล์ใหญ่เกิน 15 MB');
   var name = str_(file.name, 200) || 'activity-file';
   var blob = Utilities.newBlob(bytes, mimeType, name);
-  var driveFile = filesFolder_().createFile(blob);
+  var driveFile;
+  try {
+    driveFile = filesFolder_().createFile(blob);
+  } catch (error) {
+    fail_(500, drivePermissionHint_(error));
+  }
   return {
     id: driveFile.getId(),
     name: name,
@@ -2191,6 +2225,10 @@ function downloadFile_(req, submissionId) {
   try {
     file = DriveApp.getFileById(submission.file_id);
   } catch (error) {
+    var reason = String((error && error.message) || '');
+    if (/DriveApp|auth\/drive|drive\.readonly|ไม่ได้รับอนุญาต/i.test(reason)) {
+      fail_(500, drivePermissionHint_(error));
+    }
     fail_(404, 'ไม่พบไฟล์นี้บนเซิร์ฟเวอร์');
   }
 
