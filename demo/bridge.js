@@ -374,24 +374,52 @@
   /* แคชคำตอบ GET ระยะสั้น (30 วิ) — เปิดหน้าเดิมซ้ำ/ย้อนกลับจะเร็วขึ้นมาก
      ล้างทั้งแคชทุกครั้งที่มีการเขียนข้อมูล (POST/DELETE) เพื่อไม่ให้เห็นข้อมูลเก่า */
   const RESPONSE_TTL = 30000;
+  const CACHE_PREFIX = 'activity-cache:';
   const responseCache = new Map();
 
+  function cacheable(path) {
+    return path.indexOf('/api/files/') !== 0;
+  }
+
   function cacheGet(path) {
-    const entry = responseCache.get(path);
-    if (!entry) return null;
-    if (Date.now() - entry.at > RESPONSE_TTL) {
-      responseCache.delete(path);
-      return null;
+    if (!cacheable(path)) return null;
+    const mem = responseCache.get(path);
+    if (mem && Date.now() - mem.at <= RESPONSE_TTL) return mem.json;
+    try {
+      const raw = sessionStorage.getItem(CACHE_PREFIX + path);
+      if (!raw) return null;
+      const entry = JSON.parse(raw);
+      if (entry && Date.now() - entry.at <= RESPONSE_TTL) {
+        responseCache.set(path, entry);
+        return entry.json;
+      }
+      sessionStorage.removeItem(CACHE_PREFIX + path);
+    } catch (error) {
+      /* ignore */
     }
-    return entry.json;
+    return null;
   }
 
   function cacheSet(path, json) {
-    responseCache.set(path, { json: json, at: Date.now() });
+    if (!cacheable(path)) return;
+    const entry = { json: json, at: Date.now() };
+    responseCache.set(path, entry);
+    try {
+      sessionStorage.setItem(CACHE_PREFIX + path, JSON.stringify(entry));
+    } catch (error) {
+      /* เก็บไม่ได้ (พื้นที่เต็ม) — ใช้แค่ในหน่วยความจำ */
+    }
   }
 
   function cacheClear() {
     responseCache.clear();
+    try {
+      Object.keys(sessionStorage)
+        .filter((key) => key.indexOf(CACHE_PREFIX) === 0)
+        .forEach((key) => sessionStorage.removeItem(key));
+    } catch (error) {
+      /* ignore */
+    }
   }
 
   window.fetch = async function (input, init) {
