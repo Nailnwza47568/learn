@@ -2094,7 +2094,22 @@ async function refreshSession() {
   }
 }
 
+/* อุ่นเครื่อง Apps Script ล่วงหน้า (cold start 2-4 วิ) จะได้ไม่ต้องรอตอนกดล็อกอิน/ส่งงาน */
+function warmUpApi() {
+  try {
+    const last = Number(localStorage.getItem('activity-api-warm') || 0);
+    if (Date.now() - last < 3 * 60 * 1000) return;
+    localStorage.setItem('activity-api-warm', String(Date.now()));
+  } catch (error) {
+    /* ignore */
+  }
+  setTimeout(() => {
+    api('/api/health').catch(() => {});
+  }, 500);
+}
+
 boot();
+warmUpApi();
 
 /* ------------------------- Google Sheets export ------------------------- */
 /* data-export-sheet-handler */
