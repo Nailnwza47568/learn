@@ -87,8 +87,15 @@
       if (!response.ok) return;
       const json = await response.json();
       if (json && json.api) {
-        base = String(json.api).replace(/\/+$/, '');
-        mode = json.mode || (isScriptUrl(base) ? 'apps-script' : 'server');
+        const next = String(json.api).replace(/\/+$/, '');
+        const nextMode = json.mode || (isScriptUrl(next) ? 'apps-script' : 'server');
+        /* ถ้าที่จำไว้เป็น Apps Script deployment ตัวเก่า และ config ชี้ตัวใหม่
+           ให้สลับตามอัตโนมัติ (เซิร์ฟเวอร์ที่ผู้ใช้เชื่อมเองจะไม่ถูกทับ) */
+        const shouldSwitch =
+          !base || (isScriptUrl(base) && isScriptUrl(next) && base !== next);
+        if (!shouldSwitch) return;
+        base = next;
+        mode = nextMode;
         localStorage.setItem(BASE_KEY, base);
         localStorage.setItem(MODE_KEY, mode);
       }
@@ -136,7 +143,11 @@
   if (!base) {
     configPromise = loadFromConfig();
   } else {
-    configPromise = checkStoredBase();
+    configPromise = (async () => {
+      await checkStoredBase();
+      /* อ่าน config อีกครั้งเผื่อ deployment ถูกย้าย/สร้างใหม่ */
+      await loadFromConfig();
+    })();
   }
 
   async function ready() {
