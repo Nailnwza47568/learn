@@ -157,7 +157,32 @@ function submissionWithScores(submissionId) {
   const submission = get('SELECT * FROM submissions WHERE id = ?', submissionId);
   if (!submission) return null;
   const scores = all('SELECT rubric_item_id, score FROM submission_scores WHERE submission_id = ?', submissionId);
-  return { ...submission, scores };
+  const files = filesOfRow(submission).map((file, index) => ({
+    index,
+    name: file.name,
+    url: `/api/files/${submission.id}/${index}`,
+  }));
+  return { ...submission, files, scores };
+}
+
+/* รองรับหลายไฟล์: เก็บชื่อไฟล์เป็น JSON array ในคอลัมน์เดิม (ข้อมูลเก่ายังใช้ได้) */
+function filesOfRow(row) {
+  const raw = String((row && row.file_name) || '');
+  const nameRaw = String((row && row.original_name) || '');
+  if (!raw) return [];
+  if (raw.charAt(0) === '[') {
+    try {
+      const list = JSON.parse(raw);
+      const labels = nameRaw.charAt(0) === '[' ? JSON.parse(nameRaw) : [];
+      return list.map((file, index) => ({
+        file: String(file),
+        name: String(labels[index] || `ไฟล์ที่ ${index + 1}`),
+      }));
+    } catch (error) {
+      /* ข้อมูลเก่า — ใช้ค่าเดี่ยว */
+    }
+  }
+  return [{ file: raw, name: nameRaw || 'ไฟล์ที่ส่ง' }];
 }
 
 function activityStats(activityId) {
@@ -279,7 +304,9 @@ app.delete('/api/account', requireRole('teacher'), (req, res) => {
   run('DELETE FROM users WHERE id = ?', user.id);
 
   for (const row of files) {
-    fs.rmSync(path.join(UPLOAD_DIR, path.basename(row.file_name)), { force: true });
+    for (const item of filesOfRow(row)) {
+      fs.rmSync(path.join(UPLOAD_DIR, path.basename(item.file)), { force: true });
+    }
   }
 
   destroySession(req, res);
@@ -364,7 +391,9 @@ app.delete('/api/teacher/classes/:id', requireRole('teacher'), (req, res) => {
   run('DELETE FROM classes WHERE id = ?', klass.id);
 
   for (const row of files) {
-    fs.rmSync(path.join(UPLOAD_DIR, path.basename(row.file_name)), { force: true });
+    for (const item of filesOfRow(row)) {
+      fs.rmSync(path.join(UPLOAD_DIR, path.basename(item.file)), { force: true });
+    }
   }
   res.status(204).end();
 });
@@ -401,7 +430,9 @@ app.delete('/api/teacher/classes/:id/students/:studentId', requireRole('teacher'
   }
 
   for (const row of files) {
-    fs.rmSync(path.join(UPLOAD_DIR, path.basename(row.file_name)), { force: true });
+    for (const item of filesOfRow(row)) {
+      fs.rmSync(path.join(UPLOAD_DIR, path.basename(item.file)), { force: true });
+    }
   }
   res.status(204).end();
 });
@@ -984,7 +1015,7 @@ const upload = multer({
       cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
     },
   }),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 15 * 1024 * 1024, files: 6 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
     if (!allowed.includes(file.mimetype)) {
@@ -995,9 +1026,10 @@ const upload = multer({
 });
 
 app.post('/api/student/activities/:id/submit', requireRole('student'), (req, res, next) => {
-  upload.single('file')(req, res, (error) => {
+  upload.array('files', 6)(req, res, (error) => {
     if (error) {
       if (error.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'ไฟล์ใหญ่เกิน 15 MB' });
+      if (error.code === 'LIMIT_FILE_COUNT') return res.status(400).json({ error: 'แนบได้สูงสุด 6 ไฟล์ต่อครั้ง' });
       if (error.message === 'INVALID_FILE_TYPE') {
         return res.status(400).json({ error: 'รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WEBP, GIF) หรือ PDF' });
       }
@@ -1006,9 +1038,14 @@ app.post('/api/student/activities/:id/submit', requireRole('student'), (req, res
     next();
   });
 }, (req, res) => {
+  const uploaded = Array.isArray(req.files) ? req.files : [];
+  const dropUploaded = () => {
+    uploaded.forEach((file) => fs.rmSync(file.path, { force: true }));
+  };
+
   const access = activityAccess(req.params.id, req.user);
   if (access.error) {
-    if (req.file) fs.rmSync(req.file.path, { force: true });
+    dropUploaded();
     return res.status(access.error[0]).json({ error: access.error[1] });
   }
   const activity = access.activity;
@@ -1020,25 +1057,47 @@ app.post('/api/student/activities/:id/submit', requireRole('student'), (req, res
   );
 
   if (existing && existing.status === 'reviewed') {
-    if (req.file) fs.rmSync(req.file.path, { force: true });
+    dropUploaded();
     return res.status(409).json({ error: 'ครูตรวจงานนี้แล้ว จึงไม่สามารถแก้ไขได้' });
   }
-  if (!text && !req.file && !(existing && (existing.text || existing.file_name))) {
+
+  const totalBytes = uploaded.reduce((sum, file) => sum + (file.size || 0), 0);
+  if (totalBytes > 20 * 1024 * 1024) {
+    dropUploaded();
+    return res.status(400).json({ error: 'ไฟล์แนบรวมกันใหญ่เกิน 20 MB' });
+  }
+  if (!text && !uploaded.length && !(existing && (existing.text || existing.file_name))) {
+    dropUploaded();
     return res.status(400).json({ error: 'กรุณาพิมพ์คำตอบ หรือแนบไฟล์ใบกิจกรรม' });
   }
 
   const submittedAt = now();
+  const fileNames = uploaded.length
+    ? JSON.stringify(uploaded.map((file) => file.filename))
+    : existing
+      ? existing.file_name
+      : null;
+  const origNames = uploaded.length
+    ? JSON.stringify(uploaded.map((file) => str(file.originalname, 200)))
+    : existing
+      ? existing.original_name
+      : null;
+
   let submissionId;
   if (existing) {
-    if (req.file && existing.file_name) fs.rmSync(path.join(UPLOAD_DIR, existing.file_name), { force: true });
+    if (uploaded.length) {
+      for (const item of filesOfRow(existing)) {
+        fs.rmSync(path.join(UPLOAD_DIR, path.basename(item.file)), { force: true });
+      }
+    }
     run(
       `UPDATE submissions
           SET text = ?, file_name = ?, original_name = ?, submitted_at = ?, status = 'submitted',
               reviewer_id = NULL, reviewed_at = NULL, passed = NULL, total_score = NULL, feedback = ''
         WHERE id = ?`,
       text,
-      req.file ? req.file.filename : existing.file_name,
-      req.file ? str(req.file.originalname, 200) : existing.original_name,
+      fileNames,
+      origNames,
       submittedAt,
       existing.id
     );
@@ -1051,8 +1110,8 @@ app.post('/api/student/activities/:id/submit', requireRole('student'), (req, res
       activity.id,
       req.user.id,
       text,
-      req.file ? req.file.filename : null,
-      req.file ? str(req.file.originalname, 200) : null,
+      fileNames,
+      origNames,
       submittedAt
     );
     submissionId = Number(result.lastInsertRowid);
@@ -1063,7 +1122,7 @@ app.post('/api/student/activities/:id/submit', requireRole('student'), (req, res
 
 /* ---------------------------- files ----------------------------- */
 
-app.get('/api/files/:submissionId', requireAuth, (req, res) => {
+function sendSubmissionFile(req, res) {
   const submission = get(
     `SELECT s.*, a.class_id, c.teacher_id
        FROM submissions s
@@ -1072,16 +1131,23 @@ app.get('/api/files/:submissionId', requireAuth, (req, res) => {
       WHERE s.id = ?`,
     req.params.submissionId
   );
-  if (!submission || !submission.file_name) return res.status(404).json({ error: 'ไม่พบไฟล์นี้' });
+  if (!submission) return res.status(404).json({ error: 'ไม่พบไฟล์นี้' });
   const allowed =
     (req.user.role === 'teacher' && submission.teacher_id === req.user.id) ||
     (req.user.role === 'student' && submission.student_id === req.user.id);
   if (!allowed) return res.status(403).json({ error: 'ไม่มีสิทธิ์เข้าถึงไฟล์นี้' });
 
-  const filePath = path.join(UPLOAD_DIR, path.basename(submission.file_name));
+  const list = filesOfRow(submission);
+  if (!list.length) return res.status(404).json({ error: 'ไม่พบไฟล์นี้' });
+  const picked = list[Number(req.params.index) || 0] || list[0];
+
+  const filePath = path.join(UPLOAD_DIR, path.basename(picked.file));
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'ไม่พบไฟล์นี้บนเซิร์ฟเวอร์' });
-  res.download(filePath, submission.original_name || 'activity-file', { dotfiles: 'allow' });
-});
+  res.download(filePath, picked.name || 'activity-file', { dotfiles: 'allow' });
+}
+
+app.get('/api/files/:submissionId', requireAuth, sendSubmissionFile);
+app.get('/api/files/:submissionId/:index', requireAuth, sendSubmissionFile);
 
 /* -------------------------- frontend ---------------------------- */
 

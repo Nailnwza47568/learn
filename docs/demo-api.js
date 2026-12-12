@@ -352,7 +352,24 @@
 
   const submissionPayload = (submission) => {
     if (!submission) return null;
-    return Object.assign({}, submission, { scores: scoresOf(submission.id) });
+    const names = (() => {
+      const raw = String(submission.original_name || '');
+      if (!raw) return [];
+      if (raw.charAt(0) === '[') {
+        try {
+          return JSON.parse(raw);
+        } catch (error) {
+          return [raw];
+        }
+      }
+      return [raw];
+    })();
+    const files = names.map((name, index) => ({
+      index,
+      name,
+      url: `/api/files/${submission.id}/${index}`,
+    }));
+    return Object.assign({}, submission, { files, scores: scoresOf(submission.id) });
   };
 
   function activityAccess(activityId, user) {
@@ -985,7 +1002,12 @@
     const activity = access.activity;
 
     const text = str(body.text, 8000);
-    const fileName = body.file ? String(body.file) : '';
+    const names = Array.isArray(body.files)
+      ? body.files.map((name) => String(name)).filter(Boolean)
+      : body.file
+        ? [String(body.file)]
+        : [];
+    const fileName = names.length ? JSON.stringify(names) : '';
     let submission = submissionOf(activity.id, user.id);
 
     if (submission && submission.status === 'reviewed') {
@@ -1149,10 +1171,12 @@
     if (!raw) return {};
     if (typeof FormData !== 'undefined' && raw instanceof FormData) {
       const result = {};
+      const names = [];
       raw.forEach((value, key) => {
         if (typeof value === 'string') result[key] = value;
-        else if (value && value.name) result[key] = value.name;
+        else if (value && value.name) names.push(value.name);
       });
+      if (names.length) result.files = names;
       return result;
     }
     if (typeof raw === 'string') {

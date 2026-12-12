@@ -22,6 +22,8 @@ var SPREADSHEET_TITLE = 'ตรวจใบกิจกรรม · ฐานข
 var FILES_FOLDER_NAME = 'ตรวจใบกิจกรรม · ไฟล์แนบ';
 var SESSION_DAYS = 30;
 var MAX_FILE_BYTES = 15 * 1024 * 1024;
+var MAX_FILES = 6;
+var MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 
 var TABLES = {
   users: ['id', 'role', 'name', 'username', 'salt', 'password_hash', 'created_at'],
@@ -168,6 +170,7 @@ function parseRequest_(e, httpMethod) {
     token: payload.token || '',
     body: payload.body || {},
     file: payload.file || null,
+    files: Array.isArray(payload.files) ? payload.files : payload.file ? [payload.file] : [],
   };
 }
 
@@ -638,6 +641,7 @@ function submissionWithScores_(submissionId) {
   copy.student_id = Number(copy.student_id);
   // หน้าเว็บเดิมตรวจสอบฟิลด์ file_name ว่า "มีไฟล์แนบหรือไม่"
   copy.file_name = submission.file_id || '';
+  copy.files = submissionFilesPayload_(submission);
   copy.scores = scores;
   return copy;
 }
@@ -765,8 +769,72 @@ function trashFile_(fileId) {
 
 function trashFilesOfSubmissions_(submissions) {
   submissions.forEach(function (item) {
-    if (item.file_id) trashFile_(item.file_id);
+    filesOfSubmission_(item).forEach(function (file) {
+      trashFile_(file.id);
+    });
   });
+}
+
+/* รองรับหลายไฟล์: เก็บ id/ชื่อ เป็น JSON array ในคอลัมน์เดิม (ข้อมูลเก่าที่เป็น id เดี่ยวยังใช้ได้) */
+function filesOfSubmission_(submission) {
+  var raw = String((submission && submission.file_id) || '');
+  var nameRaw = String((submission && submission.original_name) || '');
+  if (!raw) return [];
+  if (raw.charAt(0) === '[') {
+    try {
+      var ids = JSON.parse(raw);
+      var names = [];
+      try {
+        names = nameRaw.charAt(0) === '[' ? JSON.parse(nameRaw) : [];
+      } catch (ignored) {
+        names = [];
+      }
+      return ids.map(function (id, index) {
+        return { id: String(id), name: String(names[index] || 'ไฟล์ที่ ' + (index + 1)) };
+      });
+    } catch (error) {
+      /* ข้อมูลเก่า — ใช้ค่าเดี่ยว */
+    }
+  }
+  return [{ id: raw, name: nameRaw || 'ไฟล์ที่ส่ง' }];
+}
+
+function submissionFilesPayload_(submission) {
+  return filesOfSubmission_(submission).map(function (file, index) {
+    return {
+      index: index,
+      name: file.name,
+      url: '/api/files/' + Number(submission.id) + '/' + index,
+    };
+  });
+}
+
+function saveUploadedFiles_(files) {
+  if (!files || !files.length) return null;
+  if (files.length > MAX_FILES) fail_(400, 'แนบได้สูงสุด ' + MAX_FILES + ' ไฟล์ต่อครั้ง');
+  var totalBytes = 0;
+  files.forEach(function (file) {
+    totalBytes += Math.ceil((String((file && file.data) || '').length * 3) / 4);
+  });
+  if (totalBytes > MAX_TOTAL_BYTES) fail_(400, 'ไฟล์แนบรวมกันใหญ่เกิน 20 MB');
+
+  var saved = [];
+  files.forEach(function (file) {
+    if (!file || !file.data) return;
+    try {
+      saved.push(saveUploadedFile_(file));
+    } catch (error) {
+      saved.forEach(function (item) {
+        trashFile_(item.id);
+      });
+      throw error;
+    }
+  });
+  return {
+    file_id: JSON.stringify(saved.map(function (item) { return item.id; })),
+    original_name: JSON.stringify(saved.map(function (item) { return item.name; })),
+    count: saved.length,
+  };
 }
 
 /* -------------------------------- route -------------------------------- */
@@ -864,8 +932,10 @@ function route_(req) {
   match = path.match(/^\/api\/student\/activities\/(\d+)\/submit$/);
   if (match && method === 'POST') return submitActivity_(req, Number(match[1]));
 
-  match = path.match(/^\/api\/files\/(\d+)$/);
-  if (match && method === 'GET') return downloadFile_(req, Number(match[1]));
+  match = path.match(/^\/api\/files\/(\d+)(?:\/(\d+))?$/);
+  if (match && method === 'GET') {
+    return downloadFile_(req, Number(match[1]), match[2] ? Number(match[2]) : 0);
+  }
 
   fail_(404, 'ไม่พบ API นี้');
 }
@@ -1553,6 +1623,7 @@ function teacherActivity_(req, activityId) {
         mapped = {
           id: Number(submission.id),
           file_name: submission.file_id || '',
+          files: submissionFilesPayload_(submission),
           status: submission.status,
           passed: submission.passed === '' ? null : Number(submission.passed),
           total_score: submission.total_score === '' ? null : Number(submission.total_score),
@@ -2131,22 +2202,25 @@ function submitActivity_(req, activityId) {
   if (existing && existing.status === 'reviewed') {
     fail_(409, 'ครูตรวจงานนี้แล้ว จึงไม่สามารถแก้ไขได้');
   }
-  if (!text && !req.file && !(existing && (existing.text || existing.file_id))) {
+  var incomingFiles = req.files && req.files.length ? req.files : req.file ? [req.file] : [];
+  if (!text && !incomingFiles.length && !(existing && (existing.text || existing.file_id))) {
     fail_(400, 'กรุณาพิมพ์คำตอบ หรือแนบไฟล์ใบกิจกรรม');
   }
 
-  var uploaded = req.file ? saveUploadedFile_(req.file) : null;
+  var uploaded = saveUploadedFiles_(incomingFiles);
   var submissions = table_('submissions');
 
   var submissionId;
   if (existing) {
     submissionId = Number(existing.id);
-    if (uploaded && existing.file_id) trashFile_(existing.file_id);
-    existing.text = text;
     if (uploaded) {
-      existing.file_id = uploaded.id;
-      existing.original_name = uploaded.name;
+      filesOfSubmission_(existing).forEach(function (file) {
+        trashFile_(file.id);
+      });
+      existing.file_id = uploaded.file_id;
+      existing.original_name = uploaded.original_name;
     }
+    existing.text = text;
     existing.submitted_at = now_();
     existing.status = 'submitted';
     existing.reviewer_id = '';
@@ -2161,8 +2235,8 @@ function submitActivity_(req, activityId) {
       activity_id: Number(activityId),
       student_id: Number(user.id),
       text: text,
-      file_id: uploaded ? uploaded.id : '',
-      original_name: uploaded ? uploaded.name : '',
+      file_id: uploaded ? uploaded.file_id : '',
+      original_name: uploaded ? uploaded.original_name : '',
       submitted_at: now_(),
       status: 'submitted',
       reviewer_id: '',
@@ -2184,7 +2258,7 @@ function submitActivity_(req, activityId) {
 
 /* ------------------------------- files --------------------------------- */
 
-function downloadFile_(req, submissionId) {
+function downloadFile_(req, submissionId, index) {
   var user = requireUser_(req);
   var submissions = table_('submissions');
   var submission = null;
@@ -2221,9 +2295,14 @@ function downloadFile_(req, submissionId) {
     (user.role === 'student' && Number(submission.student_id) === Number(user.id));
   if (!allowed) fail_(403, 'ไม่มีสิทธิ์เข้าถึงไฟล์นี้');
 
+  var fileList = filesOfSubmission_(submission);
+  var wanted = Math.max(0, Number(index) || 0);
+  var picked = fileList[wanted] || fileList[0];
+  if (!picked) fail_(404, 'ไม่พบไฟล์นี้');
+
   var file;
   try {
-    file = DriveApp.getFileById(submission.file_id);
+    file = DriveApp.getFileById(picked.id);
   } catch (error) {
     var reason = String((error && error.message) || '');
     if (/DriveApp|auth\/drive|drive\.readonly|ไม่ได้รับอนุญาต/i.test(reason)) {
@@ -2237,7 +2316,7 @@ function downloadFile_(req, submissionId) {
     status: 200,
     data: null,
     download: {
-      name: submission.original_name || file.getName() || 'activity-file',
+      name: picked.name || file.getName() || 'activity-file',
       mimeType: blob.getContentType() || 'application/octet-stream',
       base64: Utilities.base64Encode(blob.getBytes()),
     },

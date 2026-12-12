@@ -89,22 +89,67 @@ function isImageFile(name) {
   return IMAGE_FILE_RE.test(String(name || ''));
 }
 
+/* รายการไฟล์แนบของงานที่ส่ง (รองรับหลายไฟล์ + ข้อมูลเก่าที่มีไฟล์เดียว) */
+function filesOfSubmission(submission) {
+  if (!submission) return [];
+  if (Array.isArray(submission.files) && submission.files.length) {
+    return submission.files.map((file, index) => ({
+      index: file.index != null ? file.index : index,
+      name: file.name || `ไฟล์ที่ ${index + 1}`,
+      url: file.url || `/api/files/${submission.id}/${index}`,
+    }));
+  }
+  if (submission.file_name) {
+    return [
+      {
+        index: 0,
+        name: submission.original_name || 'ไฟล์ที่ส่ง',
+        url: `/api/files/${submission.id}`,
+      },
+    ];
+  }
+  return [];
+}
+
+function existingFilesText(submission) {
+  const files = filesOfSubmission(submission);
+  if (!files.length) return '—';
+  return files
+    .map(
+      (file) =>
+        `<a href="${file.url}" target="_blank" rel="noopener">${esc(file.name)}</a>`
+    )
+    .join(' · ');
+}
+
 /* รูปแนบแสดงเป็นตัวอย่างในหน้าเว็บ (โหลดผ่าน blob เพราะไฟล์ต้องใช้ token) */
 function attachmentHtml(submission) {
-  if (!submission || !submission.file_name) return '';
-  const name = submission.original_name || 'ไฟล์ที่ส่ง';
-  const url = `/api/files/${submission.id}`;
-  if (!isImageFile(name)) {
-    return `<a class="file-attach" href="${url}" target="_blank" rel="noopener">${icon('file')}<span>${esc(
-      name
-    )}</span>${icon('download')}</a>`;
-  }
-  return `<figure class="file-preview" data-file-preview="${url}">
-      <a class="file-preview-frame" href="${url}" target="_blank" rel="noopener" aria-label="เปิดรูปขนาดเต็ม">
-        <img alt="${esc(name)}" loading="lazy" />
+  const files = filesOfSubmission(submission);
+  if (!files.length) return '';
+
+  const images = [];
+  const others = [];
+  files.forEach((file) => {
+    if (isImageFile(file.name)) {
+      images.push(`<figure class="file-preview" data-file-preview="${file.url}">
+      <a class="file-preview-frame" href="${file.url}" target="_blank" rel="noopener" aria-label="เปิดรูปขนาดเต็ม">
+        <img alt="${esc(file.name)}" loading="lazy" />
       </a>
-      <figcaption>${icon('image')}<span>${esc(name)}</span><a href="${url}" target="_blank" rel="noopener">เปิดเต็มจอ</a></figcaption>
-    </figure>`;
+      <figcaption>${icon('image')}<span>${esc(file.name)}</span><a href="${file.url}" target="_blank" rel="noopener">เปิดเต็มจอ</a></figcaption>
+    </figure>`);
+    } else {
+      others.push(
+        `<a class="file-attach" href="${file.url}" target="_blank" rel="noopener">${icon('file')}<span>${esc(
+          file.name
+        )}</span>${icon('download')}</a>`
+      );
+    }
+  });
+
+  const gallery = images.length
+    ? `<div class="file-gallery${images.length > 1 ? ' multi' : ''}">${images.join('')}</div>`
+    : '';
+  return gallery + others.join('');
 }
 
 async function fileUrlFor(path) {
@@ -1263,14 +1308,14 @@ async function renderStudentActivity(activityId) {
           </div>
           <label class="file-drop" for="answer-file">
             ${icon('file')}
-            <strong>แนบรูปใบกิจกรรมหรือ PDF</strong>
-            <span>JPG, PNG, WEBP, GIF หรือ PDF · ไม่เกิน 15 MB</span>
-            <input id="answer-file" type="file" name="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" />
+            <strong>แนบรูปใบกิจกรรมหรือ PDF (ได้หลายไฟล์)</strong>
+            <span>JPG, PNG, WEBP, GIF หรือ PDF · สูงสุด 6 ไฟล์ · รวมไม่เกิน 20 MB</span>
+            <input id="answer-file" type="file" name="files" multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" />
           </label>
-          <div id="selected-file" class="selected-file" style="display:none"></div>
+          <div id="picked-files" class="picked-files" style="display:none"></div>
           ${
             submission && submission.file_name
-              ? `<p class="muted small">ไฟล์เดิม: <a href="/api/files/${submission.id}" target="_blank" rel="noopener">${esc(submission.original_name || 'ไฟล์ที่ส่ง')}</a> — แนบไฟล์ใหม่เพื่อแทนที่</p>`
+              ? `<p class="muted small">ไฟล์เดิม: ${existingFilesText(submission)} — แนบไฟล์ใหม่เพื่อแทนที่ทั้งหมด</p>`
               : ''
           }
           <div>
@@ -1310,36 +1355,84 @@ async function renderStudentActivity(activityId) {
   `, 'home');
 
   const fileInput = document.getElementById('answer-file');
-  const selectedBox = document.getElementById('selected-file');
-  if (fileInput && selectedBox) {
-    let thumbUrl = '';
-    const clearThumb = () => {
-      if (thumbUrl) {
-        URL.revokeObjectURL(thumbUrl);
-        thumbUrl = '';
+  const pickedBox = document.getElementById('picked-files');
+  const MAX_PICKED = 6;
+  const MAX_TOTAL = 20 * 1024 * 1024;
+  let picked = [];
+  let pickedThumbs = [];
+
+  if (fileInput && pickedBox) {
+    const syncInput = () => {
+      try {
+        const dt = new DataTransfer();
+        picked.forEach((file) => dt.items.add(file));
+        fileInput.files = dt.files;
+      } catch (error) {
+        /* เบราว์เซอร์เก่า — ปล่อยให้ input ถือไฟล์ชุดล่าสุด */
       }
     };
-    fileInput.addEventListener('change', () => {
-      const file = fileInput.files[0];
-      clearThumb();
-      if (!file) {
-        selectedBox.style.display = 'none';
-        selectedBox.innerHTML = '';
+
+    const renderPicked = () => {
+      pickedThumbs.forEach((url) => URL.revokeObjectURL(url));
+      pickedThumbs = [];
+      if (!picked.length) {
+        pickedBox.style.display = 'none';
+        pickedBox.innerHTML = '';
         return;
       }
-      const isImage = /^image\//.test(file.type);
-      if (isImage) thumbUrl = URL.createObjectURL(file);
-      selectedBox.style.display = 'flex';
-      selectedBox.innerHTML = `${
-        isImage ? `<img class="selected-thumb" alt="" src="${thumbUrl}" />` : ''
-      }<span>${esc(file.name)} · ${(file.size / 1024 / 1024).toFixed(2)} MB</span>
-        <button type="button" aria-label="เอาไฟล์ออก">${icon('x')}</button>`;
-      selectedBox.querySelector('button').addEventListener('click', () => {
-        clearThumb();
-        fileInput.value = '';
-        selectedBox.style.display = 'none';
-        selectedBox.innerHTML = '';
+      pickedBox.style.display = 'grid';
+      pickedBox.innerHTML = picked
+        .map((file, index) => {
+          const isImage = /^image\//.test(file.type);
+          let thumb = '';
+          if (isImage) {
+            const url = URL.createObjectURL(file);
+            pickedThumbs.push(url);
+            thumb = `<img class="picked-thumb" alt="" src="${url}" />`;
+          } else {
+            thumb = `<span class="picked-icon">${icon('file')}</span>`;
+          }
+          return `<div class="picked-item" data-index="${index}">
+            ${thumb}
+            <span class="picked-name">${esc(file.name)}<small>${(file.size / 1024 / 1024).toFixed(2)} MB</small></span>
+            <button type="button" class="picked-remove" aria-label="เอาไฟล์นี้ออก">${icon('x')}</button>
+          </div>`;
+        })
+        .join('');
+      pickedBox.querySelectorAll('.picked-remove').forEach((button) => {
+        button.addEventListener('click', () => {
+          const index = Number(button.closest('.picked-item').getAttribute('data-index'));
+          picked.splice(index, 1);
+          syncInput();
+          renderPicked();
+        });
       });
+    };
+
+    fileInput.addEventListener('change', () => {
+      const incoming = Array.from(fileInput.files || []);
+      if (!incoming.length) return;
+      let total = picked.reduce((sum, file) => sum + file.size, 0);
+      let skipped = 0;
+      incoming.forEach((file) => {
+        if (picked.length >= MAX_PICKED) {
+          skipped += 1;
+          return;
+        }
+        const duplicate = picked.some(
+          (item) => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified
+        );
+        if (duplicate) return;
+        if (total + file.size > MAX_TOTAL) {
+          skipped += 1;
+          return;
+        }
+        picked.push(file);
+        total += file.size;
+      });
+      if (skipped) toast(`เลือกได้สูงสุด ${MAX_PICKED} ไฟล์ และรวมไม่เกิน 20 MB`, 'error');
+      syncInput();
+      renderPicked();
     });
   }
 
@@ -1350,8 +1443,7 @@ async function renderStudentActivity(activityId) {
       const button = submitForm.querySelector('button[type="submit"]');
       const formData = new FormData(submitForm);
       const text = String(formData.get('text') || '').trim();
-      const file = formData.get('file');
-      const hasFile = file && file.size > 0;
+      const hasFile = picked.length > 0 || formData.getAll('files').some((file) => file && file.size > 0);
       if (!text && !hasFile && !(submission && (submission.text || submission.file_name))) {
         toast('กรุณาพิมพ์คำตอบหรือแนบไฟล์ก่อนส่ง', 'error');
         return;

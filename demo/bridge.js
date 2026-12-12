@@ -207,20 +207,21 @@
 
   async function formDataPayload(formData) {
     const fields = {};
-    let file = null;
+    const files = [];
     for (const [key, value] of formData.entries()) {
       if (typeof value === 'string') {
         fields[key] = value;
         continue;
       }
       if (!value || !value.size) continue;
-      file = {
+      if (files.length >= 6) continue;
+      files.push({
         name: value.name || 'activity-file',
         mimeType: value.type || 'application/octet-stream',
         data: await fileToBase64(value),
-      };
+      });
     }
-    return { fields: fields, file: file };
+    return { fields: fields, files: files };
   }
 
   function parseJsonResponse(text) {
@@ -284,7 +285,7 @@
 
   /* ------------------------ Apps Script protocol --------------------- */
 
-  async function scriptRequest(path, method, body, file) {
+  async function scriptRequest(path, method, body, files) {
     const token = readToken();
 
     if (method === 'GET') {
@@ -302,7 +303,11 @@
       token: token,
       body: body || {},
     };
-    if (file) payload.file = file;
+    const fileList = Array.isArray(files) ? files.filter(Boolean) : files ? [files] : [];
+    if (fileList.length) {
+      payload.files = fileList;
+      payload.file = fileList[0];
+    }
 
     /* ไฟล์แนบใหญ่ใช้เวลานานกว่า — ให้เวลามากขึ้นเป็น 60 วินาที */
     return requestJson(
@@ -313,7 +318,7 @@
         body: JSON.stringify(payload),
         redirect: 'follow',
       },
-      file ? 60000 : REQUEST_TIMEOUT
+      fileList.length ? 60000 : REQUEST_TIMEOUT
     );
   }
 
@@ -433,12 +438,12 @@
     if (isScript()) {
       let body = options.body;
       let fields = {};
-      let file = null;
+      let files = [];
 
       if (body instanceof FormData) {
         const parsed = await formDataPayload(body);
         fields = parsed.fields;
-        file = parsed.file;
+        files = parsed.files;
       } else if (typeof body === 'string' && body) {
         try {
           fields = JSON.parse(body);
@@ -456,7 +461,7 @@
         }
       }
 
-      const json = await scriptRequest(path, method, fields, file);
+      const json = await scriptRequest(path, method, fields, files);
       if (method === 'GET') cacheSet(path, json);
       else cacheClear();
 
